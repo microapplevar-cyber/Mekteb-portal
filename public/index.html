@@ -100,6 +100,8 @@ tr.bad td input,tr.bad td select{outline:2px solid var(--danger)}
 .ftabs button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
 .sticky-save{position:sticky;bottom:0;background:var(--paper);padding:12px 0;display:flex;gap:8px;align-items:center}
 .pill.st{background:#e8eefc;color:#27437a}
+.lk{background:rgba(120,130,150,.14)}
+td.lk input,td.lk select,td.lk textarea{opacity:1;-webkit-text-fill-color:currentColor}
 .pill.na{background:#eef2f4;color:var(--muted)}
 @media(max-width:640px){.wrap{padding:12px}.top{padding:10px 12px}}
 </style>
@@ -210,7 +212,7 @@ function renderLogin(err = '') {
   <div class="login"><form id="lf">
     <h1>Məktəb Məlumat Portalı</h1>
     <p>Rəhbərə verilmiş login və parolla daxil olun.</p>
-    <label class="f">Login (UTİS kodu)<input id="lu" autocomplete="username" required autofocus></label>
+    <label class="f">Login (UTİS kodu və ya şəxsi login)<input id="lu" autocomplete="username" required autofocus></label>
     <label class="f">Parol<input id="lp" type="password" autocomplete="current-password" required></label>
     <button class="btn" id="lb">Daxil ol</button>
     <div id="le">${esc(err)}</div>
@@ -230,7 +232,7 @@ function shell(inner, extraBtns = '') {
   <div class="top">
     <div class="brand">Məktəb Məlumat Portalı</div>
     ${extraBtns}
-    <div class="who"><b>${esc(me.school_name || me.username)}</b>${me.role === 'admin' ? 'Administrator' : 'UTİS: ' + esc(me.utis_code || '—')}</div>
+    <div class="who"><b>${esc(me.school_name || me.username)}</b>${me.role === 'admin' ? 'Administrator' : me.kind === 'person' ? 'Şəxs' + (me.utis_code ? ' · ' + esc(me.utis_code) : '') : 'UTİS: ' + esc(me.utis_code || '—')}</div>
     <button class="btn light sm" id="pw">Parolu dəyiş</button>
     <button class="btn light sm" id="lo">Çıxış</button>
   </div>
@@ -281,7 +283,7 @@ async function loadSchoolForm(id) {
   S.rows = sr.data.map(s => ({ id: s.id, data: s.data || {} }));
   S.deleted = [];
   S.ro = !formOpen(S.form);
-  if (!S.rows.length && !S.ro) S.rows.push({ id: uid(), data: {} });
+  if (!S.rows.length && !S.ro && !S.form.lock_rows) S.rows.push({ id: uid(), data: {} });
   drawSchoolTable();
 }
 
@@ -301,31 +303,36 @@ function cellInput(f, v, i, ro) {
 }
 
 function drawSchoolTable() {
-  const F = S.form, ro = S.ro;
-  const canAdd = F.multi_row && !ro;
+  const F = S.form, ro = S.ro, person = me.kind === 'person';
+  const lockRows = !!F.lock_rows, hasLocked = S.fields.some(f => f.locked);
+  const canAdd = F.multi_row && !ro && !lockRows;
+  const canImport = !ro && !lockRows && !hasLocked;
+  // admin tərəfindən yüklənmiş (kilidli dəyəri olan) sətir silinə bilməz
+  const rowFixed = r => lockRows || S.fields.some(f => f.locked && String(r.data[f.id] ?? '').trim() !== '');
   $('#sbody').innerHTML = `
     <div class="bar"><h2 class="grow">${esc(F.title)}</h2></div>
     ${deadlineBanner(F)}
     ${F.description ? `<div class="msg">${esc(F.description)}</div>` : ''}
+    ${hasLocked ? '<div class="msg">🔒 ilə işarələnmiş sütunlar administrator tərəfindən doldurulub və dəyişdirilə bilməz. Yalnız boş sütunları doldurun.</div>' : ''}
+    ${lockRows ? '<div class="msg">Bu cədvəldə yalnız sizin üçün hazırlanmış sətirlər var; sətir əlavə etmək və ya silmək olmur.</div>' : ''}
+    ${lockRows && !S.rows.length ? '<div class="msg">Bu cədvəl üçün sizə hələ sətir təyin edilməyib.</div>' : ''}
     ${!S.fields.length ? '<div class="msg">Bu cədvəlin sütunları hələ əlavə olunmayıb.</div>' : ''}
     <div class="tw"><table id="st"><thead><tr>
-      <th>№</th><th>Məktəb adı</th><th>UTİS kodu</th>
-      ${S.fields.map(f => `<th>${esc(f.label)}${f.required ? ' *' : ''}${fieldHint(f) ? `<div class="muted" style="font-weight:400;font-size:11px">${esc(fieldHint(f))}</div>` : ''}</th>`).join('')}
+      <th>№</th>${person ? '<th>Ad, soyad</th><th>Kod</th>' : '<th>Məktəb adı</th><th>UTİS kodu</th>'}
+      ${S.fields.map(f => `<th class="${f.locked ? 'lk' : ''}">${f.locked ? '🔒 ' : ''}${esc(f.label)}${f.required && !f.locked ? ' *' : ''}${fieldHint(f) ? `<div class="muted" style="font-weight:400;font-size:11px">${esc(fieldHint(f))}</div>` : ''}</th>`).join('')}
       ${canAdd ? '<th></th>' : ''}
     </tr></thead><tbody>
       ${S.rows.map((r, i) => `<tr data-i="${i}">
         <td>${i + 1}</td>
         <td class="ro s">${esc(me.school_name)}</td>
         <td class="ro">${esc(me.utis_code)}</td>
-        ${S.fields.map(f => `<td>${cellInput(f, r.data[f.id], i, ro)}</td>`).join('')}
-        ${canAdd ? `<td><button class="btn ghost sm" data-del="${i}" title="Sətri sil">✕</button></td>` : ''}
+        ${S.fields.map(f => `<td class="${f.locked ? 'lk' : ''}">${cellInput(f, r.data[f.id], i, ro || f.locked)}</td>`).join('')}
+        ${canAdd ? `<td>${rowFixed(r) ? '' : `<button class="btn ghost sm" data-del="${i}" title="Sətri sil">✕</button>`}</td>` : ''}
       </tr>`).join('')}
     </tbody></table></div>
-    ${ro ? '' : `<div class="sticky-save">
+    ${ro || !S.rows.length ? '' : `<div class="sticky-save">
       ${canAdd ? '<button class="btn ghost" id="addrow">+ Sətir əlavə et</button>' : ''}
-      <button class="btn ghost" id="xtpl">Excel şablonu yüklə</button>
-      <button class="btn ghost" id="xup">Hazır Excel-i yüklə</button>
-      <input type="file" id="xf" accept=".xlsx,.xls,.csv" class="hidden">
+      ${canImport ? '<button class="btn ghost" id="xtpl">Excel şablonu yüklə</button><button class="btn ghost" id="xup">Hazır Excel-i yüklə</button><input type="file" id="xf" accept=".xlsx,.xls,.csv" class="hidden">' : ''}
       <button class="btn" id="saverows">Yadda saxla</button>
       <span class="muted">* ilə işarələnmiş sütunlar məcburidir</span></div>`}`;
   const t = $('#st');
@@ -342,7 +349,7 @@ function drawSchoolTable() {
     if (!S.rows.length) S.rows.push({ id: uid(), data: {} });
     drawSchoolTable();
   });
-  if ($('#addrow')) $('#addrow').onclick = () => { S.rows.push({ id: uid(), data: {} }); drawSchoolTable(); $('#st tbody tr:last-child input,#st tbody tr:last-child select')?.focus(); };
+  if ($('#addrow')) $('#addrow').onclick = () => { S.rows.push({ id: uid(), data: {} }); drawSchoolTable(); $('#st tbody tr:last-child input:not([disabled]),#st tbody tr:last-child select:not([disabled])')?.focus(); };
   if ($('#saverows')) $('#saverows').onclick = saveRows;
   if ($('#xtpl')) $('#xtpl').onclick = schoolTemplate;
   if ($('#xup')) {
@@ -441,10 +448,10 @@ function validateRows(keep) {
 async function saveRows() {
   const isEmpty = r => !S.fields.some(f => (r.data[f.id] ?? '') !== '');
   const keep = [], drop = [];
-  S.rows.forEach(r => (isEmpty(r) && S.rows.length > 0 ? drop : keep).push(r));
+  S.rows.forEach(r => (isEmpty(r) && S.rows.length > 0 && !S.form.lock_rows ? drop : keep).push(r));
   // məcburi sahələri yoxla
   const bad = [];
-  keep.forEach(r => { if (S.fields.some(f => f.required && !String(r.data[f.id] ?? '').trim())) bad.push(S.rows.indexOf(r)); });
+  keep.forEach(r => { if (S.fields.some(f => f.required && !f.locked && !String(r.data[f.id] ?? '').trim())) bad.push(S.rows.indexOf(r)); });
   if (bad.length) {
     document.querySelectorAll('#st tbody tr').forEach(tr => tr.classList.toggle('bad', bad.includes(+tr.dataset.i)));
     return toast('Məcburi (*) sütunları doldurun', 'err');
@@ -604,6 +611,234 @@ function statusManager() {
   });
 }
 
+/* =========================================================
+   ŞƏXSLƏR, KİLİDLİ SÜTUNLAR, UTİS ÜZRƏ SİYAHI YÜKLƏMƏ
+   ========================================================= */
+const hasVal = v => String(v ?? '').trim() !== '';
+const kindLabel = p => p.kind === 'person' ? 'Şəxs' : 'Məktəb';
+
+// Sətri istifadəçi (məktəb/şəxs) dəyişibmi? Admin siyahısından yüklənmiş, toxunulmamış sətir "doldurulmayıb" sayılır.
+function rowTouched(s, fields) {
+  const locked = new Set((fields || []).filter(f => f.locked).map(f => f.id));
+  const d = s.data || {}, seed = s.seed_data;
+  if (!seed) return Object.entries(d).some(([k, v]) => !locked.has(k) && hasVal(v));
+  const keys = new Set([...Object.keys(d), ...Object.keys(seed)]);
+  return [...keys].some(k => !locked.has(k) && String(d[k] ?? '').trim() !== String(seed[k] ?? '').trim());
+}
+
+function convSeed(v, fl) {                 // [dəyər, düzgündürmü]
+  if (!hasVal(v)) return ['', true];
+  v = String(v).trim();
+  if (fl.field_type === 'select') { const o = (fl.options || []).find(x => norm(x) === norm(v)); return o ? [o, true] : ['', false]; }
+  if (fl.field_type === 'number') { const n = Number(v.replace(',', '.')); return isNaN(n) ? ['', false] : [String(n), true]; }
+  if (fl.field_type === 'date') {
+    const m = v.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+    if (m) return [`${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`, true];
+    return /^\d{4}-\d{2}-\d{2}$/.test(v) ? [v, true] : ['', false];
+  }
+  return [v, true];
+}
+
+// Saf hesablama: hansı sətir kimə yüklənəcək
+function seedPlan({ rows, fields, keyCol, cols, people, existing, form, aud }) {
+  const byUtis = new Map(), byUser = new Map();
+  people.forEach(p => {
+    if (p.utis_code) { const k = norm(String(p.utis_code)); if (!byUtis.has(k)) byUtis.set(k, p); }
+    if (p.username) byUser.set(norm(p.username), p);
+  });
+  const mapped = fields.filter((_, i) => cols[i] >= 0);
+  const targets = keyCol >= 0 ? [] : people.filter(p => p.active && (aud === null || aud.has(p.id)));
+  const items = [], unmatched = new Set();
+  let bad = 0, noKey = 0;
+  rows.forEach(r => {
+    const data = {};
+    fields.forEach((fl, i) => {
+      if (cols[i] < 0) return;
+      const [v, ok] = convSeed(xlVal(r[cols[i]]), fl);
+      if (!ok) bad++;
+      if (v !== '') data[fl.id] = v;
+    });
+    if (!Object.keys(data).length) return;
+    if (keyCol >= 0) {
+      const raw = xlVal(r[keyCol]), k = norm(raw);
+      if (!k) { noKey++; return; }
+      const p = byUtis.get(k) || byUser.get(k);
+      if (!p) { unmatched.add(raw); return; }
+      items.push({ school_id: p.id, data });
+    } else targets.forEach(p => items.push({ school_id: p.id, data: { ...data } }));
+  });
+  const matched = new Set(items.map(x => x.school_id));
+  const sig = (sid, d) => sid + '¦' + mapped.map(fl => norm(String((d || {})[fl.id] ?? ''))).join('¦');
+  const have = new Set((existing || []).map(x => sig(x.school_id, x.seed_data || x.data)));
+  let dup = 0, single = 0;
+  let list = items.filter(it => { if (have.has(sig(it.school_id, it.data))) { dup++; return false; } return true; });
+  if (!form.multi_row) {
+    const owned = new Set((existing || []).map(x => x.school_id)), seen = new Set();
+    list = list.filter(it => { if (owned.has(it.school_id) || seen.has(it.school_id)) { single++; return false; } seen.add(it.school_id); return true; });
+  }
+  return { list, matched, unmatched: [...unmatched], bad, noKey, dup, single, mapped };
+}
+
+function pickFile(accept) {
+  return new Promise(res => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = accept;
+    i.onchange = () => res(i.files[0] || null);
+    i.oncancel = () => res(null);
+    i.click();
+  });
+}
+
+async function seedModal(f) {
+  const file = await pickFile('.xlsx,.xls,.csv');      // klik hadisəsi daxilində, await-dən əvvəl
+  if (!file) return;
+  let aoa;
+  try {
+    const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+    aoa = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+  } catch (e) { return toast('Fayl oxunmadı', 'err'); }
+  const headers = (aoa[0] || []).map(h => String(h ?? '').trim());
+  const rows = aoa.slice(1).filter(r => r.some(hasVal));
+  if (!headers.length || !rows.length) return toast('Faylda sətir tapılmadı (1-ci sətir başlıq olmalıdır)', 'err');
+
+  let fields, existing;
+  try {
+    await loadProfiles(); await loadAudience();
+    const fr = await sb.from('form_fields').select('*').eq('form_id', f.id).order('position');
+    if (fr.error) throw fr.error;
+    fields = fr.data;
+    existing = await fetchAll(() => sb.from('submissions').select('id,school_id,row_no,data,seed_data').eq('form_id', f.id).order('id'));
+  } catch (e) { return toast(e.message, 'err'); }
+  if (!fields.length) return toast('Əvvəlcə cədvəlin sütunlarını əlavə edib yadda saxlayın', 'err');
+
+  const people = A.profiles.filter(p => p.role === 'school');
+  const hn = headers.map(norm);
+  let keyAuto = hn.findIndex(h => h.includes('utis'));
+  if (keyAuto < 0) keyAuto = hn.findIndex(h => h.includes('login'));
+  if (keyAuto < 0) keyAuto = hn.findIndex(h => h.startsWith('kod') || h.includes(' kod'));
+  const autoCols = fields.map(fl => hn.findIndex((h, i) => i !== keyAuto && h === norm(fl.label)));
+  const hopt = sel => headers.map((h, i) => `<option value="${i}" ${i === sel ? 'selected' : ''}>${esc(h || 'Sütun ' + (i + 1))}</option>`).join('');
+  const auDefault = f.audience === 'selected' && keyAuto >= 0 ? 'add' : 'keep';
+  const rd = (v, t) => `<label style="display:flex;gap:8px;align-items:center;margin:4px 0"><input type="radio" name="sd_au" value="${v}" style="width:auto" ${auDefault === v ? 'checked' : ''}> ${t}</label>`;
+  const ck = (id, on, t) => `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="${id}" style="width:auto" ${on ? 'checked' : ''}> ${t}</label>`;
+
+  const o = openModal(`<h2>Siyahı yüklə — ${esc(f.title)}</h2>
+    <p class="muted">${esc(file.name)}: ${rows.length} sətir. Hər sətir yalnız uyğun gələn məktəbin/şəxsin öz kabinetində görünəcək.</p>
+    <label class="f">Sətir kimə aiddir? (UTİS kodu və ya login sütunu)
+      <select id="sd_key"><option value="-1" ${keyAuto < 0 ? 'selected' : ''}>— Belə sütun yoxdur: sətirlər bütün alıcılara əlavə olunsun —</option>${hopt(keyAuto)}</select></label>
+    <div class="f">Cədvəlin sütunu ← siyahının sütunu</div>
+    <div class="tw" style="max-height:32vh"><table><tbody>${fields.map((fl, i) => `<tr><td>${fl.locked ? '🔒 ' : ''}${esc(fl.label)}</td>
+      <td><select data-fm="${i}"><option value="-1">— boş (alıcı özü doldurur) —</option>${hopt(autoCols[i])}</select></td></tr>`).join('')}</tbody></table></div>
+    ${ck('sd_lf', true, 'Siyahıdan doldurulan sütunları kilidlə (alıcı dəyişə bilməsin)')}
+    ${ck('sd_lr', keyAuto >= 0, 'Alıcı yeni sətir əlavə edə və ya sətir silə bilməsin (yalnız yüklənmiş sətirlər)')}
+    <div class="f">Kim görsün?</div>
+    ${rd('keep', `Auditoriyaya toxunma (indi: ${esc(audLabel(f))})`)}
+    ${rd('add', 'Siyahıdakıları auditoriyaya əlavə et (cədvəl “seçilmiş məktəblər” rejimindədirsə)')}
+    ${rd('only', 'Cədvəl yalnız siyahıdakılara görünsün')}
+    <div class="msg" id="sd_pv" style="margin-top:12px"></div>
+    <div class="foot"><button class="btn ghost" id="c">Ləğv et</button><button class="btn" id="sd_go">Siyahını yüklə</button></div>`);
+  o.firstElementChild.style.width = 'min(880px,100%)';
+
+  const plan = () => {
+    const keyCol = +$('#sd_key', o).value;
+    const cols = fields.map((_, i) => +o.querySelector(`[data-fm="${i}"]`).value);
+    return { keyCol, cols, ...seedPlan({ rows, fields, keyCol, cols, people, existing, form: f, aud: audienceOf(f) }) };
+  };
+  const refresh = () => {
+    const b = plan();
+    const kinds = [...b.matched].map(id => people.find(p => p.id === id)).filter(Boolean);
+    const nP = kinds.filter(p => p.kind === 'person').length;
+    $('#sd_pv', o).innerHTML = `Yüklənəcək sətir: <b>${b.list.length}</b> · alıcı: <b>${b.matched.size}</b> (məktəb ${kinds.length - nP}, şəxs ${nP})`
+      + (b.keyCol < 0 && isArchived(f) ? '<br>⚠ Cədvəl arxivdədir — alıcı yoxdur. Əvvəlcə “Kim görür?” seçin.' : '')
+      + (b.unmatched.length ? `<br>⚠ Tapılmayan kodlar (${b.unmatched.length}): ${esc(b.unmatched.slice(0, 6).join(', '))}${b.unmatched.length > 6 ? '…' : ''}` : '')
+      + (b.noKey ? `<br>⚠ Kodu boş olan sətir: ${b.noKey}` : '')
+      + (b.dup ? `<br>Əvvəldən yüklənmiş olduğu üçün atlanan: ${b.dup}` : '')
+      + (b.single ? `<br>Tək sətirli cədvəldə artıq sətri olduğu üçün atlanan: ${b.single}` : '')
+      + (b.bad ? `<br>⚠ Düzgün olmayan dəyər (boş qalacaq): ${b.bad}` : '');
+    $('#sd_go', o).disabled = !b.list.length;
+  };
+  o.addEventListener('change', refresh);
+  refresh();
+  $('#c', o).onclick = () => o.remove();
+
+  $('#sd_go', o).onclick = async () => {
+    const b = plan(), btn = $('#sd_go', o);
+    const audMode = o.querySelector('[name=sd_au]:checked').value;
+    btn.disabled = true; btn.textContent = 'Yüklənir…';
+    try {
+      if ($('#sd_lf', o).checked && b.mapped.length) {
+        const { error } = await sb.from('form_fields').update({ locked: true }).in('id', b.mapped.map(x => x.id));
+        if (error) throw error;
+      }
+      if ($('#sd_lr', o).checked) {
+        const { error } = await sb.from('forms').update({ lock_rows: true }).eq('id', f.id);
+        if (error) throw error;
+        f.lock_rows = true;
+      }
+      // auditoriya
+      if (b.keyCol >= 0 && audMode !== 'keep' && !isArchived(f)) {
+        const cur = new Set(A.audience[f.id] || []);
+        const want = audMode === 'only' ? new Set(b.matched) : new Set([...cur, ...b.matched]);
+        const del = [...cur].filter(id => !want.has(id)), add = [...want].filter(id => !cur.has(id));
+        for (let i = 0; i < del.length; i += 100) {
+          const { error } = await sb.from('form_schools').delete().eq('form_id', f.id).in('school_id', del.slice(i, i + 100));
+          if (error) throw error;
+        }
+        for (let i = 0; i < add.length; i += 500) {
+          const { error } = await sb.from('form_schools').upsert(add.slice(i, i + 500).map(id => ({ form_id: f.id, school_id: id })), { onConflict: 'form_id,school_id', ignoreDuplicates: true });
+          if (error) throw error;
+        }
+        A.audience[f.id] = want;
+        if (audMode === 'only' || f.audience === 'selected') {
+          const { error } = await sb.from('forms').update({ audience: 'selected' }).eq('id', f.id);
+          if (error) throw error;
+          f.audience = 'selected';
+        }
+      }
+      // sətirlər
+      const nextNo = {};
+      existing.forEach(x => { nextNo[x.school_id] = Math.max(nextNo[x.school_id] ?? -1, x.row_no ?? 0); });
+      const now = new Date().toISOString();
+      const payload = b.list.map(it => {
+        nextNo[it.school_id] = (nextNo[it.school_id] ?? -1) + 1;
+        return { id: uid(), form_id: f.id, school_id: it.school_id, row_no: nextNo[it.school_id], data: it.data, seed_data: it.data, updated_at: now };
+      });
+      for (let i = 0; i < payload.length; i += 400) {
+        const { error } = await sb.from('submissions').insert(payload.slice(i, i + 400));
+        if (error) throw error;
+        btn.textContent = `Yüklənir… ${Math.min(i + 400, payload.length)} / ${payload.length}`;
+      }
+      o.remove();
+      toast(`${payload.length} sətir ${b.matched.size} alıcıya yükləndi`, 'ok');
+      adminForms();
+    } catch (e) { toast(e.message, 'err'); btn.disabled = false; btn.textContent = 'Siyahını yüklə'; }
+  };
+}
+
+// Yüklənmiş siyahını geri götür: yalnız alıcının hələ toxunmadığı sətirlər silinir
+async function seedClear(f) {
+  try {
+    const fr = await sb.from('form_fields').select('id,locked').eq('form_id', f.id);
+    if (fr.error) throw fr.error;
+    const rows = await fetchAll(() => sb.from('submissions').select('id,school_id,data,seed_data').eq('form_id', f.id).not('seed_data', 'is', null).order('id'));
+    const untouched = rows.filter(r => !rowTouched(r, fr.data));
+    if (!rows.length) return toast('Bu cədvəl üçün yüklənmiş siyahı yoxdur', 'err');
+    if (!untouched.length) return toast('Yüklənmiş bütün sətirləri alıcılar artıq doldurmağa başlayıb — silinmədi', 'err');
+    if (!confirm(`Siyahıdan yüklənmiş ${rows.length} sətrin ${untouched.length}-i silinsin?\n(Alıcının artıq doldurmağa başladığı ${rows.length - untouched.length} sətir qalacaq.)`)) return;
+    for (let i = 0; i < untouched.length; i += 100) {
+      const { error } = await sb.from('submissions').delete().in('id', untouched.slice(i, i + 100).map(r => r.id));
+      if (error) throw error;
+    }
+    toast(`${untouched.length} sətir silindi`, 'ok');
+  } catch (e) { toast(e.message, 'err'); }
+}
+
+function downloadPersonTemplate() {
+  const ws = XLSX.utils.aoa_to_sheet([['Ad, soyad, ata adı', 'Vəzifə / iş yeri', 'Kod (ixtiyari)', 'Login (boşdursa kod, o da yoxdursa avtomatik)', 'Parol (boşdursa avtomatik)', 'Status (vergüllə ayırın, ixtiyari)']]);
+  ws['!cols'] = [{ wch: 36 }, { wch: 32 }, { wch: 16 }, { wch: 40 }, { wch: 26 }, { wch: 32 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Şəxslər');
+  XLSX.writeFile(wb, 'sexsler_sablon.xlsx');
+}
+
 /* ---------- Cədvəlin auditoriyası (kim görür) ---------- */
 async function loadAudience() {
   A.audience = {};
@@ -628,7 +863,8 @@ async function audienceModal(f, onDone) {
     <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="radio" name="au_m" value="selected" style="width:auto" ${mode === 'selected' ? 'checked' : ''}> Yalnız seçilmiş məktəblər görsün</label>
     <label style="display:flex;gap:8px;align-items:flex-start;margin:8px 0"><input type="radio" name="au_m" value="admin" style="width:auto;margin-top:5px" ${mode === 'admin' ? 'checked' : ''}> <span>Heç bir məktəb görməsin — yalnız admin görsün (arxiv)<br><span class="muted">Cədvəl və daxil olmuş məlumatlar bazada qalır, silinmir.</span></span></label>
     <div id="au_p" class="${mode === 'selected' ? '' : 'hidden'}">
-      <div class="bar"><input class="grow" id="au_q" placeholder="Məktəb adı və ya UTİS üzrə axtar…">
+      <div class="bar"><input class="grow" id="au_q" placeholder="Ad və ya UTİS/kod üzrə axtar…">
+        <select id="au_kd"><option value="">Məktəblər və şəxslər</option><option value="school">Yalnız məktəblər</option><option value="person">Yalnız şəxslər</option></select>
         <select id="au_st"><option value="">Bütün statuslar</option>${sts.map(s => `<option value="${esc(s.name)}">${esc(s.name)} (${s.count})</option>`).join('')}</select></div>
       <div class="bar"><button class="btn ghost sm" id="au_sa">Göstərilənləri seç</button><button class="btn ghost sm" id="au_sn">Göstərilənləri sil</button>
         <button class="btn ghost sm" id="au_cl">Hamısını sil</button><b id="au_cnt"></b></div>
@@ -641,20 +877,20 @@ async function audienceModal(f, onDone) {
     <div class="foot"><button class="btn ghost" id="c">Ləğv et</button><button class="btn" id="s">Yadda saxla</button></div>`);
   o.firstElementChild.style.width = 'min(860px,100%)';
   const visible = () => {
-    const q = norm($('#au_q', o).value), st = $('#au_st', o).value;
-    return schools.filter(p => (!q || norm([p.school_name, p.utis_code, p.username].join(' ')).includes(q)) && (!st || (p.statuses || []).includes(st)));
+    const q = norm($('#au_q', o).value), st = $('#au_st', o).value, kd = $('#au_kd', o).value;
+    return schools.filter(p => (!q || norm([p.school_name, p.utis_code, p.username].join(' ')).includes(q)) && (!st || (p.statuses || []).includes(st)) && (!kd || (p.kind || 'school') === kd));
   };
   const count = () => { $('#au_cnt', o).textContent = `Seçilib: ${sel.size} / ${schools.length}`; };
   const draw = () => {
     $('#au_l', o).innerHTML = visible().map(p => `<tr><td style="width:36px"><input type="checkbox" data-id="${p.id}" style="width:auto;min-width:0" ${sel.has(p.id) ? 'checked' : ''}></td>
-      <td>${esc(p.school_name)}</td><td>${esc(p.utis_code)}</td><td>${statusPills(p)}</td></tr>`).join('') || '<tr><td class="muted">Məktəb tapılmadı.</td></tr>';
+      <td>${esc(p.school_name)} ${p.kind === 'person' ? '<span class="pill st">Şəxs</span>' : ''}</td><td>${esc(p.utis_code)}</td><td>${statusPills(p)}</td></tr>`).join('') || '<tr><td class="muted">Heç nə tapılmadı.</td></tr>';
     count();
   };
   o.querySelectorAll('[name=au_m]').forEach(r => r.onchange = () => {
     mode = r.value; $('#au_p', o).classList.toggle('hidden', mode !== 'selected'); if (mode === 'selected') draw();
   });
   $('#au_l', o).onchange = e => { const c = e.target.closest('[data-id]'); if (!c) return; c.checked ? sel.add(c.dataset.id) : sel.delete(c.dataset.id); count(); };
-  $('#au_q', o).oninput = draw; $('#au_st', o).onchange = draw;
+  $('#au_q', o).oninput = draw; $('#au_st', o).onchange = draw; $('#au_kd', o).onchange = draw;
   $('#au_sa', o).onclick = () => { visible().forEach(p => sel.add(p.id)); draw(); };
   $('#au_sn', o).onclick = () => { visible().forEach(p => sel.delete(p.id)); draw(); };
   $('#au_cl', o).onclick = () => { sel.clear(); draw(); };
@@ -705,23 +941,28 @@ async function adminUsers() {
   $('#tab').innerHTML = `
     <div class="bar">
       <input class="grow" id="q" placeholder="Məktəb adı, UTİS, direktor və ya login üzrə axtar…">
+      <select id="kf"><option value="">Məktəblər və şəxslər</option><option value="school">Yalnız məktəblər</option><option value="person">Yalnız şəxslər</option></select>
       <select id="stf"><option value="">Bütün statuslar</option><option value="__none">Statusu olmayanlar</option>${sts.map(s => `<option value="${esc(s.name)}">${esc(s.name)} (${s.count})</option>`).join('')}</select>
       <button class="btn" id="addu">+ İstifadəçi əlavə et</button>
-      <button class="btn ghost" id="bulk">Excel-dən toplu yüklə</button>
-      <button class="btn ghost" id="tpl">Şablonu yüklə</button>
+      <button class="btn ghost" id="bulk">Məktəbləri toplu yüklə</button>
+      <button class="btn ghost" id="tpl">Məktəb şablonu</button>
+      <button class="btn ghost" id="bulkp">Şəxsləri toplu yüklə</button>
+      <button class="btn ghost" id="tplp">Şəxs şablonu</button>
       <button class="btn ghost" id="exportSchools">Məktəblər siyahısını export et</button>
       <button class="btn ghost" id="stmgr">Statusları idarə et</button>
-      <input type="file" id="bf" accept=".xlsx,.xls,.csv" class="hidden">
+      <input type="file" id="bf" accept=".xlsx,.xls,.csv" class="hidden"><input type="file" id="bfp" accept=".xlsx,.xls,.csv" class="hidden">
     </div>
     <div class="bar hidden" id="selbar"><b id="selcnt"></b>
       <button class="btn sm" id="selst">Status ver / götür</button>
       <button class="btn ghost sm" id="selclr">Seçimi təmizlə</button></div>
     <p class="muted" id="ucount"></p>
-    <div class="tw"><table><thead><tr><th><input type="checkbox" id="selall" style="width:auto;min-width:0" title="Göstərilənlərin hamısını seç"></th><th>Məktəb adı</th><th>UTİS</th><th>Direktor</th><th>Login</th><th>Statuslar</th><th>Rol</th><th>Hesab</th><th></th></tr></thead>
+    <div class="tw"><table><thead><tr><th><input type="checkbox" id="selall" style="width:auto;min-width:0" title="Göstərilənlərin hamısını seç"></th><th>Məktəb / şəxs</th><th>UTİS / kod</th><th>Direktor / vəzifə</th><th>Login</th><th>Statuslar</th><th>Tip</th><th>Hesab</th><th></th></tr></thead>
     <tbody id="ub"></tbody></table></div>`;
   const visible = () => {
-    const q = norm($('#q').value), f = $('#stf').value;
+    const q = norm($('#q').value), f = $('#stf').value, k = $('#kf').value;
     return A.profiles.filter(p => {
+      if (k && p.role === 'admin') return false;
+      if (k && (p.kind || 'school') !== k) return false;
       if (q && !norm([p.school_name, p.utis_code, p.director_name, p.username].join(' ')).includes(q)) return false;
       if (f === '__none') return p.role === 'school' && !(p.statuses || []).length;
       if (f) return (p.statuses || []).includes(f);
@@ -735,12 +976,12 @@ async function adminUsers() {
   };
   const draw = () => {
     const list = visible();
-    $('#ucount').textContent = `Cəmi: ${nSchool} məktəb, ${A.profiles.length - nSchool} admin. Göstərilir: ${list.length}`;
+    $('#ucount').textContent = `Cəmi: ${A.profiles.filter(p => p.role === 'school' && p.kind !== 'person').length} məktəb, ${A.profiles.filter(p => p.kind === 'person').length} şəxs, ${A.profiles.filter(p => p.role === 'admin').length} admin. Göstərilir: ${list.length}`;
     $('#ub').innerHTML = list.map(p => `<tr>
       <td>${p.role === 'school' ? `<input type="checkbox" data-sel="${p.id}" style="width:auto;min-width:0" ${A.usersSel.has(p.id) ? 'checked' : ''}>` : ''}</td>
       <td>${esc(p.school_name)}</td><td>${esc(p.utis_code)}</td><td>${esc(p.director_name)}</td><td>${esc(p.username)}</td>
       <td>${statusPills(p) || '<span class="muted">—</span>'}</td>
-      <td>${p.role === 'admin' ? '<span class="pill adm">Admin</span>' : 'Məktəb'}</td>
+      <td>${p.role === 'admin' ? '<span class="pill adm">Admin</span>' : kindLabel(p)}</td>
       <td>${p.active ? '<span class="pill">Aktiv</span>' : '<span class="pill off">Deaktiv</span>'}</td>
       <td class="actions"><button class="btn ghost sm" data-e="${p.id}">Dəyiş</button>
         <button class="btn ghost sm" data-d="${p.id}">Sil</button></td></tr>`).join('')
@@ -748,7 +989,7 @@ async function adminUsers() {
     updSel();
   };
   draw();
-  $('#q').oninput = draw; $('#stf').onchange = draw;
+  $('#q').oninput = draw; $('#stf').onchange = draw; $('#kf').onchange = draw;
   $('#selall').onchange = e => {
     visible().filter(p => p.role === 'school').forEach(p => e.target.checked ? A.usersSel.add(p.id) : A.usersSel.delete(p.id));
     draw();
@@ -768,6 +1009,9 @@ async function adminUsers() {
   $('#addu').onclick = () => userModal(null);
   $('#tpl').onclick = downloadTemplate;
   $('#bulk').onclick = () => $('#bf').click();
+  $('#bulkp').onclick = () => $('#bfp').click();
+  $('#tplp').onclick = downloadPersonTemplate;
+  $('#bfp').onchange = e => { if (e.target.files[0]) bulkImport(e.target.files[0], 'person'); e.target.value = ''; };
   $('#exportSchools').onclick = exportSchools;
   $('#bf').onchange = e => { if (e.target.files[0]) bulkImport(e.target.files[0]); e.target.value = ''; };
 }
@@ -776,12 +1020,12 @@ function userModal(p) {
   const isNew = !p;
   const list = statusList(), cur = p?.statuses || [];
   const o = openModal(`<h2>${isNew ? 'Yeni istifadəçi' : 'İstifadəçini dəyiş'}</h2>
-    <label class="f">Məktəb adı<input id="u_sn" value="${esc(p?.school_name)}"></label>
+    <label class="f">Məktəb adı / şəxsin adı, soyadı<input id="u_sn" value="${esc(p?.school_name)}"></label>
     <div class="row">
-      <label class="f">UTİS kodu<input id="u_ut" value="${esc(p?.utis_code)}"></label>
-      <label class="f">Rol<select id="u_role"><option value="school">Məktəb</option><option value="admin" ${p?.role === 'admin' ? 'selected' : ''}>Admin</option></select></label>
+      <label class="f">UTİS kodu / şəxsin kodu<input id="u_ut" value="${esc(p?.utis_code)}"></label>
+      <label class="f">Tip<select id="u_role"><option value="school">Məktəb</option><option value="person" ${p?.kind === 'person' && p?.role !== 'admin' ? 'selected' : ''}>Şəxs</option><option value="admin" ${p?.role === 'admin' ? 'selected' : ''}>Admin</option></select></label>
     </div>
-    <label class="f">Direktor<input id="u_dr" value="${esc(p?.director_name)}"></label>
+    <label class="f">Direktor / vəzifə<input id="u_dr" value="${esc(p?.director_name)}"></label>
     <div class="row">
       <label class="f">Login (boşdursa UTİS)<input id="u_un" value="${esc(p?.username)}" autocomplete="off"></label>
       <label class="f">${isNew ? 'Parol (boşdursa avtomatik)' : 'Yeni parol (dəyişmək üçün)'}<input id="u_pw" autocomplete="off"></label>
@@ -800,7 +1044,7 @@ function userModal(p) {
     const btn = $('#s', o); btn.disabled = true;
     try {
       if (isNew) {
-        const user = { school_name: v('#u_sn'), utis_code: v('#u_ut'), director_name: v('#u_dr'), role: v('#u_role'),
+        const user = { school_name: v('#u_sn'), utis_code: v('#u_ut'), director_name: v('#u_dr'), role: v('#u_role') === 'admin' ? 'admin' : 'school', kind: v('#u_role') === 'person' ? 'person' : 'school',
           username: v('#u_un') || v('#u_ut'), password: v('#u_pw') || genPass() };
         const { results } = await callAdmin({ action: 'create', users: [user] });
         const r = results[0];
@@ -813,12 +1057,12 @@ function userModal(p) {
           <div class="foot"><button class="btn" onclick="this.closest('.overlay').remove()">Bağla</button></div>`);
       } else {
         const body = { action: 'update', id: p.id, school_name: v('#u_sn'), utis_code: v('#u_ut'), director_name: v('#u_dr'),
-          role: v('#u_role'), active: $('#u_ac', o).checked };
+          role: v('#u_role') === 'admin' ? 'admin' : 'school', kind: v('#u_role') === 'person' ? 'person' : 'school', active: $('#u_ac', o).checked };
         if (v('#u_un') && v('#u_un') !== p.username) body.username = v('#u_un');
         if (v('#u_pw')) body.password = v('#u_pw');
         const r = await callAdmin(body);
         if (!r.ok) throw new Error(r.error);
-        if (v('#u_role') === 'school') {
+        if (v('#u_role') !== 'admin') {
           const want = wanted(), add = want.filter(s => !cur.includes(s)), del = cur.filter(s => !want.includes(s));
           if (add.length) await addStatuses([p.id], add);
           if (del.length) await removeStatuses([p.id], del);
@@ -845,7 +1089,7 @@ function downloadTemplate() {
   XLSX.writeFile(wb, 'mektebler_sablon.xlsx');
 }
 
-async function bulkImport(file) {
+async function bulkImport(file, kind = 'school') {
   let rows;
   try {
     const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
@@ -853,18 +1097,18 @@ async function bulkImport(file) {
   } catch (e) { return toast('Fayl oxunmadı', 'err'); }
   const users = [];
   for (const r of rows) {
-    const u = { role: 'school' };
+    const u = { role: 'school', kind };
     for (const [k, val] of Object.entries(r)) {
       const n = norm(k), s = String(val).trim();
       if (n.includes('login')) u.username = s;
       else if (n.includes('parol')) u.password = s;
-      else if (n.includes('utis')) u.utis_code = s;
-      else if (n.includes('direktor') || n.includes('rehber')) u.director_name = s;
+      else if (n.includes('utis') || n.startsWith('kod')) u.utis_code = s;
+      else if (n.includes('direktor') || n.includes('rehber') || n.includes('vezife') || n.includes('is yeri')) u.director_name = s;
       else if (n.includes('status')) u.statuses = s.split(/[,;]/).map(canonStatus).filter(Boolean);
       else if (n.includes('mekteb') || n.includes('school') || n.includes('ad')) u.school_name = s;
     }
     if (!u.school_name && !u.utis_code) continue;
-    u.username = u.username || u.utis_code;
+    u.username = u.username || u.utis_code || (kind === 'person' ? 'p' + (100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000) : '');
     u.password = u.password || genPass();
     users.push(u);
   }
@@ -891,7 +1135,7 @@ async function bulkImport(file) {
   o.remove();
   const okN = out.filter(x => x.ok).length;
   // loginlər və parollar siyahısı
-  const aoa = [['Məktəb adı', 'UTİS kodu', 'Direktor', 'Login', 'Parol', 'Nəticə'],
+  const aoa = [['Məktəb / şəxs', 'UTİS / kod', 'Direktor / vəzifə', 'Login', 'Parol', 'Nəticə'],
     ...out.map(x => [x.school_name || '', x.utis_code || '', x.director_name || '', x.username, x.password, x.ok ? 'Yaradıldı' : 'XƏTA: ' + x.error])];
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [{ wch: 40 }, { wch: 14 }, { wch: 28 }, { wch: 16 }, { wch: 14 }, { wch: 40 }];
@@ -924,7 +1168,9 @@ async function adminForms() {
         <span class="pill">${f.multi_row ? 'Çox sətirli' : 'Tək sətirli'}</span>
         <span class="pill ${isArchived(f) ? 'off' : f.audience === 'selected' ? 'adm' : ''}">${esc(audLabel(f))}</span></div>
       <div class="muted">Qrup: <b>${esc(f.group_name || 'Digər cədvəllər')}</b></div>
-      <div><button class="btn ghost sm" data-au="${f.id}">Kim görür?</button>
+      <div><button class="btn ghost sm" data-sd="${f.id}">Siyahı yüklə (UTİS)</button>
+        <button class="btn ghost sm" data-sc="${f.id}">Yüklənmiş siyahını sil</button>
+        <button class="btn ghost sm" data-au="${f.id}">Kim görür?</button>
         <button class="btn ghost sm" data-ar="${f.id}">${isArchived(f) ? 'Arxivdən çıxar' : 'Arxivə at'}</button>
         <button class="btn ghost sm" data-gr="${f.id}">Qrup təyin et</button>
         <button class="btn sm" data-ed="${f.id}">Sütunlar və ayarlar</button>
@@ -943,6 +1189,8 @@ async function adminForms() {
   $('.cards').onclick = async e => {
     const ex = e.target.closest('[data-ex]'); if (ex) return extendModal(A.forms.find(x => x.id === ex.dataset.ex));
     const au = e.target.closest('[data-au]'); if (au) return audienceModal(A.forms.find(x => x.id === au.dataset.au), adminForms);
+    const sd = e.target.closest('[data-sd]'); if (sd) return seedModal(A.forms.find(x => x.id === sd.dataset.sd));
+    const sc = e.target.closest('[data-sc]'); if (sc) return seedClear(A.forms.find(x => x.id === sc.dataset.sc));
     const ar = e.target.closest('[data-ar]');
     if (ar) {
       const f = A.forms.find(x => x.id === ar.dataset.ar);
@@ -1074,25 +1322,27 @@ function drawEditor() {
       <div class="bar">
         <label><input type="checkbox" id="e_m" style="width:auto" ${f.multi_row ? 'checked' : ''}> Məktəb bir neçə sətir doldura bilsin</label>
         <label><input type="checkbox" id="e_o" style="width:auto" ${f.is_open ? 'checked' : ''}> Doldurma açıqdır</label>
+        <label><input type="checkbox" id="e_lr" style="width:auto" ${f.lock_rows ? 'checked' : ''}> Yalnız yüklənmiş siyahıdakı sətirlər olsun (sətir əlavə etmək/silmək olmasın)</label>
       </div>
       <label class="f">Doldurmanın son tarixi (boş buraxsanız limitsizdir; məktəblər bunu görür)
         <input type="datetime-local" id="e_dl" value="${toLocalInput(f.deadline)}"></label>
     </div>
-    <div class="msg">Hər cədvəldə <b>Məktəb adı</b> və <b>UTİS kodu</b> sütunları avtomatik, ilk iki sütun kimi əlavə olunur. Aşağıda yalnız qalan sütunları təyin edin.</div>
-    <div class="tw"><table><thead><tr><th>№</th><th>Sütun adı</th><th>Növ</th><th>Seçimlər (vergüllə)</th><th>Məcburi</th><th>Qaydalar</th><th></th></tr></thead><tbody id="eb">
+    <div class="msg">Hər cədvəldə <b>Məktəb adı</b> və <b>UTİS kodu</b> (şəxslər üçün ad və kod) avtomatik, ilk iki sütun kimi əlavə olunur. <b>Kilidli</b> sütunları siz “Siyahı yüklə” ilə doldurursunuz, istifadəçi onları dəyişə bilməz; qalanlarını özü doldurur.</div>
+    <div class="tw"><table><thead><tr><th>№</th><th>Sütun adı</th><th>Növ</th><th>Seçimlər (vergüllə)</th><th>Məcburi</th><th title="Admin doldurur, istifadəçi dəyişə bilmir">Kilidli 🔒</th><th>Qaydalar</th><th></th></tr></thead><tbody id="eb">
     ${E.fields.map((x, i) => `<tr data-i="${i}">
       <td>${i + 1}</td>
       <td><input data-k="label" value="${esc(x.label)}" placeholder="məs: Şagird sayı"></td>
       <td><select data-k="field_type">${Object.entries(TYPES).map(([k, v]) => `<option value="${k}" ${x.field_type === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
       <td><input data-k="options" value="${esc((x.options || []).join(', '))}" ${x.field_type === 'select' ? '' : 'disabled placeholder="—"'}></td>
       <td><input type="checkbox" data-k="required" style="width:auto;min-width:0" ${x.required ? 'checked' : ''}></td>
+      <td><input type="checkbox" data-k="locked" style="width:auto;min-width:0" ${x.locked ? 'checked' : ''}></td>
       <td>${ruleCell(x)}</td>
       <td class="actions"><button class="btn ghost sm" data-up="${i}">↑</button> <button class="btn ghost sm" data-dn="${i}">↓</button> <button class="btn ghost sm" data-rm="${i}">✕</button></td>
     </tr>`).join('')}</tbody></table></div>
     <div class="sticky-save"><button class="btn ghost" id="addf">+ Sütun əlavə et</button><button class="btn" id="savef">Yadda saxla</button></div>`;
   $('#back').onclick = adminForms;
   $('#au').onclick = () => audienceModal(E.form, () => { $('#au').textContent = 'Kim görür? — ' + audLabel(E.form); });
-  $('#addf').onclick = () => { syncEditor(); E.fields.push({ id: uid(), form_id: f.id, label: '', field_type: 'text', options: [], required: false, is_unique: false, min_limit: null, max_limit: null }); drawEditor(); };
+  $('#addf').onclick = () => { syncEditor(); E.fields.push({ id: uid(), form_id: f.id, label: '', field_type: 'text', options: [], required: false, locked: false, is_unique: false, min_limit: null, max_limit: null }); drawEditor(); };
   $('#savef').onclick = saveForm;
   const tb = $('#eb');
   tb.addEventListener('change', e => {
@@ -1124,7 +1374,7 @@ function syncEditor() {
     const x = E.fields[+tr.dataset.i]; if (!x) return;
     tr.querySelectorAll('[data-k]').forEach(el => {
       const k = el.dataset.k;
-      if (k === 'required' || k === 'is_unique') x[k] = el.checked;
+      if (k === 'required' || k === 'is_unique' || k === 'locked') x[k] = el.checked;
       else if (k === 'min_limit' || k === 'max_limit') x[k] = el.value === '' ? null : Number(el.value);
       else if (k === 'options') x.options = el.value.split(',').map(s => s.trim()).filter(Boolean);
       else x[k] = el.value;
@@ -1135,7 +1385,7 @@ function syncEditor() {
   });
   if ($('#e_t')) {
     E.form.title = $('#e_t').value; E.form.description = $('#e_d').value;
-    E.form.multi_row = $('#e_m').checked; E.form.is_open = $('#e_o').checked;
+    E.form.multi_row = $('#e_m').checked; E.form.is_open = $('#e_o').checked; E.form.lock_rows = $('#e_lr').checked;
     E.form.deadline = $('#e_dl').value ? new Date($('#e_dl').value).toISOString() : null;
   }
 }
@@ -1146,12 +1396,12 @@ async function saveForm() {
   if (E.fields.some(x => x.field_type === 'select' && !x.options.length)) return toast('Seçim sütunları üçün variantları yazın', 'err');
   if (E.fields.some(x => x.min_limit != null && x.max_limit != null && x.min_limit > x.max_limit)) return toast('Min limit max-dan böyük ola bilməz', 'err');
   try {
-    let r = await sb.from('forms').update({ title: E.form.title.trim(), description: E.form.description || null, multi_row: E.form.multi_row, is_open: E.form.is_open, deadline: E.form.deadline ?? null }).eq('id', E.form.id);
+    let r = await sb.from('forms').update({ title: E.form.title.trim(), description: E.form.description || null, multi_row: E.form.multi_row, is_open: E.form.is_open, lock_rows: !!E.form.lock_rows, deadline: E.form.deadline ?? null }).eq('id', E.form.id);
     if (r.error) throw r.error;
     if (E.deleted.length) { r = await sb.from('form_fields').delete().in('id', E.deleted); if (r.error) throw r.error; }
     if (E.fields.length) {
       r = await sb.from('form_fields').upsert(E.fields.map((x, i) => ({
-        id: x.id, form_id: E.form.id, label: x.label.trim(), field_type: x.field_type, options: x.options || [], required: !!x.required, is_unique: !!x.is_unique, min_limit: x.min_limit ?? null, max_limit: x.max_limit ?? null, position: i })));
+        id: x.id, form_id: E.form.id, label: x.label.trim(), field_type: x.field_type, options: x.options || [], required: !!x.required, locked: !!x.locked, is_unique: !!x.is_unique, min_limit: x.min_limit ?? null, max_limit: x.max_limit ?? null, position: i })));
       if (r.error) throw r.error;
     }
     toast('Yadda saxlanıldı', 'ok'); editForm(E.form.id);
@@ -1189,7 +1439,7 @@ async function adminData() {
   const draw = () => {
     const q = norm($('#dq').value);
     const list = subs.filter(s => { const p = profMap[s.school_id] || {}; return !q || norm((p.school_name || '') + ' ' + (p.utis_code || '')).includes(q); });
-    const done = new Set(subs.map(s => s.school_id)).size;
+    const done = new Set(subs.filter(s => rowTouched(s, fields)).map(s => s.school_id)).size;
     const F = A.forms.find(x => x.id === $('#df').value), aud = F ? audienceOf(F) : null;
     const total = A.profiles.filter(p => p.role === 'school' && (!aud || aud.has(p.id))).length;
     $('#dinfo').textContent = F && isArchived(F) ? `Arxiv cədvəli — məktəblər görmür. Göstərilən sətir: ${list.length}`
@@ -1219,8 +1469,9 @@ async function adminStatus() {
     const forms = (await fetchAll(() => sb.from('forms').select('*').order('position').order('created_at'))).filter(f => !isArchived(f));
     const parts = [];
     for (const f of forms) {
-      const subs = await fetchAll(() => sb.from('submissions').select('school_id,data').eq('form_id', f.id));
-      const done = new Set(subs.filter(x => x.data && Object.values(x.data).some(v => String(v ?? '').trim() !== '')).map(x => x.school_id));
+      const fields = await fetchAll(() => sb.from('form_fields').select('id,locked').eq('form_id', f.id).order('id'));
+      const subs = await fetchAll(() => sb.from('submissions').select('id,school_id,data,seed_data').eq('form_id', f.id).order('id'));
+      const done = new Set(subs.filter(x => rowTouched(x, fields)).map(x => x.school_id));
       parts.push({ form: f, done, aud: audienceOf(f) });
     }
     // hər məktəb üçün hər cədvəl: 'na' (cədvəl ona göndərilməyib) | true (təqdim edib) | false
@@ -1252,10 +1503,10 @@ async function adminStatus() {
       : v ? '<span class="pill">Təqdim edib</span>' : '<span class="pill off">Təqdim etməyib</span>';
     const draw = () => {
       const list = visible();
-      $('#statusTable').innerHTML = `<thead><tr><th>№</th><th>Məktəb adı</th><th>UTİS</th><th>Məktəb statusları</th>${parts.map(x => `<th>${esc(x.form.title)}</th>`).join('')}<th>Ümumi status</th></tr></thead><tbody>${list.map((x, i) =>
-        `<tr><td>${i + 1}</td><td>${esc(x.profile.school_name)}</td><td>${esc(x.profile.utis_code)}</td><td>${statusPills(x.profile) || '<span class="muted">—</span>'}</td>${x.flags.map(v => `<td>${cellPill(v)}</td>`).join('')}<td>${overallPill(x)}</td></tr>`).join('')
-        || `<tr><td colspan="${parts.length + 5}">Məktəb tapılmadı.</td></tr>`}</tbody>`;
-      $('#statusInfo').textContent = `Göstərilir: ${list.length} / ${schools.length} məktəb · Gözlənilən bütün cədvəlləri tamamlayan: ${complete} · Heç bir məlumat təqdim etməyən: ${none}`;
+      $('#statusTable').innerHTML = `<thead><tr><th>№</th><th>Məktəb / şəxs</th><th>Tip</th><th>UTİS / kod</th><th>Statuslar</th>${parts.map(x => `<th>${esc(x.form.title)}</th>`).join('')}<th>Ümumi status</th></tr></thead><tbody>${list.map((x, i) =>
+        `<tr><td>${i + 1}</td><td>${esc(x.profile.school_name)}</td><td>${kindLabel(x.profile)}</td><td>${esc(x.profile.utis_code)}</td><td>${statusPills(x.profile) || '<span class="muted">—</span>'}</td>${x.flags.map(v => `<td>${cellPill(v)}</td>`).join('')}<td>${overallPill(x)}</td></tr>`).join('')
+        || `<tr><td colspan="${parts.length + 6}">Məktəb tapılmadı.</td></tr>`}</tbody>`;
+      $('#statusInfo').textContent = `Göstərilir: ${list.length} / ${schools.length} məktəb · Gözlənilən bütün cədvəlləri doldurmağa başlayan və tamamlayan: ${complete} · Heç bir məlumat təqdim etməyən: ${none}`;
     };
     $('#statusQ').oninput = draw; $('#statusF').onchange = draw; draw();
     const makeStatusBook = onlyMissing => {
