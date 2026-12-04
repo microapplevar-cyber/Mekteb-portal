@@ -31,6 +31,7 @@ async function createUser(u) {
   const username = String(u.username || u.utis_code || '').trim().toLowerCase();
   const password = String(u.password || '');
   const role = u.role === 'admin' ? 'admin' : 'school';
+  const kind = u.kind === 'person' ? 'person' : 'school';
   if (!username) return { ok: false, error: 'Login boşdur', username };
   if (!/^[a-z0-9._-]+$/.test(username))
     return { ok: false, error: 'Login yalnız latın hərfi, rəqəm, . _ - ola bilər', username };
@@ -51,6 +52,7 @@ async function createUser(u) {
       id: j.id,
       username,
       role,
+      kind,
       school_name: u.school_name || null,
       utis_code: u.utis_code ? String(u.utis_code).trim() : null,
       director_name: u.director_name || null,
@@ -89,6 +91,7 @@ async function updateUser(b) {
   });
   if (b.username) patch.username = String(b.username).trim().toLowerCase();
   if (b.role) patch.role = b.role === 'admin' ? 'admin' : 'school';
+  if (b.kind) patch.kind = b.kind === 'person' ? 'person' : 'school';
   if (typeof b.active === 'boolean') patch.active = b.active;
   if (Object.keys(patch).length) {
     const pr = await fetch(`${SB_URL}/rest/v1/profiles?id=eq.${id}`, {
