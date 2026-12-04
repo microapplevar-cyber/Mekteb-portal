@@ -954,6 +954,7 @@ async function adminUsers() {
     </div>
     <div class="bar hidden" id="selbar"><b id="selcnt"></b>
       <button class="btn sm" id="selst">Status ver / götür</button>
+      <button class="btn danger sm" id="seldel">Seçilənləri sil</button>
       <button class="btn ghost sm" id="selclr">Seçimi təmizlə</button></div>
     <p class="muted" id="ucount"></p>
     <div class="tw"><table><thead><tr><th><input type="checkbox" id="selall" style="width:auto;min-width:0" title="Göstərilənlərin hamısını seç"></th><th>Məktəb / şəxs</th><th>UTİS / kod</th><th>Direktor / vəzifə</th><th>Login</th><th>Statuslar</th><th>Tip</th><th>Hesab</th><th></th></tr></thead>
@@ -1004,6 +1005,7 @@ async function adminUsers() {
     if (bd) deleteUser(A.profiles.find(p => p.id === bd.dataset.d));
   };
   $('#selst').onclick = () => statusBulkModal([...A.usersSel]);
+  $('#seldel').onclick = () => bulkDeleteUsers([...A.usersSel]);
   $('#selclr').onclick = () => { A.usersSel.clear(); draw(); };
   $('#stmgr').onclick = statusManager;
   $('#addu').onclick = () => userModal(null);
@@ -1071,6 +1073,36 @@ function userModal(p) {
       }
       adminUsers();
     } catch (e) { toast(e.message, 'err'); btn.disabled = false; }
+  };
+}
+
+function bulkDeleteUsers(ids) {
+  const people = ids.map(id => A.profiles.find(p => p.id === id)).filter(Boolean);
+  if (!people.length) return toast('Silinəcək istifadəçi seçilməyib', 'err');
+  const o = openModal(`<h2>${people.length} istifadəçi silinsin?</h2>
+    <p>Bu istifadəçilər və onların daxil etdiyi <b>bütün məlumatlar həmişəlik silinəcək</b>. Geri qaytarmaq mümkün deyil.</p>
+    <div class="msg">${people.slice(0, 6).map(p => esc(p.school_name || p.username)).join('<br>')}${people.length > 6 ? `<br>… və daha ${people.length - 6} istifadəçi` : ''}</div>
+    <label class="f">Təsdiq üçün <b>SİL</b> yazın<input id="bd_c" autocomplete="off"></label>
+    <div class="foot"><button class="btn ghost" id="c">Ləğv et</button><button class="btn danger" id="bd_go">Həmişəlik sil</button></div>`);
+  $('#c', o).onclick = () => o.remove();
+  $('#bd_go', o).onclick = async () => {
+    if (norm($('#bd_c', o).value) !== 'sil') return toast('Təsdiq üçün SİL yazın', 'err');
+    const btn = $('#bd_go', o); btn.disabled = true;
+    let okN = 0; const fails = [];
+    try {
+      for (let i = 0; i < people.length; i += 10) {
+        const chunk = people.slice(i, i + 10);
+        const { results } = await callAdmin({ action: 'delete', ids: chunk.map(p => p.id) });
+        results.forEach((r, j) => {
+          if (r.ok) { okN++; A.usersSel.delete(chunk[j].id); }
+          else fails.push(`${chunk[j].school_name || chunk[j].username}: ${r.error}`);
+        });
+        btn.textContent = `Silinir… ${Math.min(i + 10, people.length)} / ${people.length}`;
+      }
+    } catch (e) { fails.push(e.message); }
+    o.remove();
+    toast(`${okN} istifadəçi silindi${fails.length ? `, ${fails.length} xəta: ${fails[0]}` : ''}`, fails.length ? 'err' : 'ok');
+    adminUsers();
   };
 }
 
