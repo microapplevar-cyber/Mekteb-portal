@@ -129,6 +129,25 @@ exports.handler = async (event) => {
     if (body.action === 'update') {
       return json(200, await updateUser(body));
     }
+    if (body.action === 'delete' && Array.isArray(body.ids)) {      // toplu silmə (hər sorğuda ən çox 25)
+      const ids = body.ids.slice(0, 25);
+      const valid = ids.filter((x) => /^[0-9a-f-]{36}$/i.test(String(x)));
+      const roles = {};
+      if (valid.length) {
+        const pr = await fetch(`${SB_URL}/rest/v1/profiles?id=in.(${valid.join(',')})&select=id,role`, { headers: H });
+        const rows = await pr.json().catch(() => []);
+        (Array.isArray(rows) ? rows : []).forEach((r) => { roles[r.id] = r.role; });
+      }
+      const results = [];
+      for (const id of ids) {
+        if (!valid.includes(id)) { results.push({ id, ok: false, error: 'Yanlış id' }); continue; }
+        if (id === admin.id) { results.push({ id, ok: false, error: 'Özünüzü silə bilməzsiniz' }); continue; }
+        if (roles[id] === 'admin') { results.push({ id, ok: false, error: 'Admin hesabı toplu silinmir' }); continue; }
+        const r = await fetch(`${SB_URL}/auth/v1/admin/users/${id}`, { method: 'DELETE', headers: H });
+        results.push(r.ok ? { id, ok: true } : { id, ok: false, error: errMsg(await r.json().catch(() => ({}))) });
+      }
+      return json(200, { results });
+    }
     if (body.action === 'delete') {
       if (body.id === admin.id) return json(400, { error: 'Özünüzü silə bilməzsiniz' });
       const r = await fetch(`${SB_URL}/auth/v1/admin/users/${body.id}`, { method: 'DELETE', headers: H });
